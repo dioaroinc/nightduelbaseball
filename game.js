@@ -35,7 +35,8 @@
   if (![3, 6, 9].includes(S.mpInn)) S.mpInn = 3;
   if (![0, 3, 6, 9].includes(S.innings)) S.innings = 9; // vs CPU; 0 = endless
   // the user's player: one name and number for the jersey, whichever hand they throw or bat with
-  const DEF_PLAYER = { name: 'SUN', num: '36' };
+  // a logged-in account's player (account.js) is the default for a new save
+  const DEF_PLAYER = (() => { try { const p = JSON.parse(localStorage.getItem('nd-acct')).player; if (p && p.name) return { name: String(p.name), num: String(p.num) }; } catch (e) { /* no account */ } return { name: 'SUN', num: '36' }; })();
   const cleanName = (v, d) => { const t = String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9 .'-]/g, '').trim().slice(0, 10); return t || d; };
   const cleanNum = (v, d) => { const t = String(v == null ? '' : v).replace(/\D/g, '').slice(0, 2); return t === '' ? d : t; };
   { const q = S.player || {}; S.player = { name: cleanName(q.name, DEF_PLAYER.name), num: cleanNum(q.num, DEF_PLAYER.num) }; delete S.players; }
