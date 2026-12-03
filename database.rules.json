@@ -75,6 +75,25 @@
           }
         }
       }
+    },
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        ".write": "auth != null && auth.uid === $uid",
+        ".validate": "newData.hasChildren(['n', 'u', 't'])",
+        "n": {
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Z0-9 .'-]{1,10}$/)"
+        },
+        "u": {
+          ".validate": "newData.isString() && newData.val().matches(/^[0-9]{1,2}$/)"
+        },
+        "t": {
+          ".validate": "newData.val() === now"
+        },
+        "$o": {
+          ".validate": false
+        }
+      }
     }
   }
 }

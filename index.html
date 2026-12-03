@@ -54,6 +54,35 @@ a.rank h2 { margin: 0; font-family: "Saira Condensed", system-ui, sans-serif; fo
 a.rank p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
 a.rank .go { margin-left: auto; color: var(--accent); font-size: 24px; }
 .card.soon h2 span { font-size: 12px; letter-spacing: .12em; color: var(--green); margin-left: 8px; vertical-align: middle; }
+.acct { display: flex; align-items: center; gap: 10px; margin: -8px 0 16px; padding: 10px 12px 10px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.acct .who { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); line-height: 1.35; }
+.acct .who b { color: var(--chalk); font-size: 15px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct .who em { font-style: normal; color: var(--accent); font-weight: 700; }
+.acct button, .dlg button { font: inherit; cursor: pointer; border-radius: 10px; }
+.acct button { padding: 8px 12px; background: var(--panel-2); border: 1px solid var(--line); color: var(--chalk); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.acct button.pri { background: var(--accent); border-color: var(--accent); color: #1a1205; }
+.dlg { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(5, 9, 16, .78); }
+.dlg[hidden], .dlg [hidden] { display: none !important; }
+.dlg #acctName { text-transform: uppercase; }
+.dlg .box { width: 100%; max-width: 360px; padding: 20px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); position: relative; }
+.dlg h3 { margin: 0 0 4px; font-family: "Saira Condensed", system-ui, sans-serif; font-weight: 800; font-size: 28px; text-transform: uppercase; }
+.dlg .sub { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.dlg .tabs { display: flex; gap: 6px; margin: 0 0 14px; padding: 4px; border-radius: 12px; background: var(--bg); }
+.dlg .tabs button { flex: 1; padding: 9px; background: none; border: 0; color: var(--muted); font-weight: 700; }
+.dlg .tabs button.on { background: var(--panel-2); color: var(--chalk); }
+.dlg label { display: block; margin: 0 0 12px; font-size: 12px; color: var(--muted); letter-spacing: .04em; }
+.dlg input[type=text], .dlg input[type=password] { display: block; width: 100%; margin-top: 5px; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--chalk); font: 16px system-ui, sans-serif; }
+.dlg input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.dlg .show { display: flex; align-items: center; gap: 6px; margin: -4px 0 12px; }
+.dlg .row { display: flex; gap: 10px; }
+.dlg .row label:first-child { flex: 1; }
+.dlg .row label:last-child { width: 90px; }
+.dlg .go { width: 100%; padding: 13px; background: var(--accent); border: 0; color: #1a1205; font-weight: 800; font-size: 16px; letter-spacing: .04em; text-transform: uppercase; }
+.dlg .go:disabled { opacity: .6; }
+.dlg .msg { min-height: 18px; margin: 10px 0 0; font-size: 13px; color: #ff8a7a; text-align: center; }
+.dlg .msg.ok { color: var(--green); }
+.dlg .x { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; background: none; border: 0; color: var(--muted); font-size: 24px; line-height: 1; }
+.dlg .out { width: 100%; margin-top: 10px; padding: 11px; background: none; border: 1px solid var(--line); color: var(--muted); font-weight: 600; }
 footer { margin-top: 32px; color: var(--muted); font-size: 12px; text-align: center; }
 </style>
 </head>
@@ -172,9 +201,223 @@ setTimeout(finish,10000);tick();})();</script>
   }, 1000);
 })();</script>
 <!--/PLAYTIME-->
+<!--ACCOUNT: player accounts, copied from account.js by tools/apply-loader.py-->
+<script>// Player accounts, shared by every page (copied inline by tools/apply-loader.py, right after playtime.js).
+// Sign up / log in with any ID and any password. Under the hood this is Firebase Auth email/password,
+// called through its REST API (no SDK): the ID becomes a made-up email (a hash of the ID, so any
+// characters work, and the ID is not case sensitive) and the password is hashed with the ID into a
+// long string (so a 1-character password still meets Firebase's 6-character minimum).
+// The account keeps the player's name + number at users/<uid> (n, u, t) in the Realtime Database,
+// so it follows the player to any phone. Games still work without an account.
+//
+// localStorage 'nd-acct' = { id, uid, rt (refresh token), it/ix (ID token + expiry), player: {name, num}, dirty }
+// - On every page load (before the game script runs) the account's player is written into every
+//   game save on this device, so each game starts with the account's name + number.
+// - On a game page, a name/number change made in that game's settings is picked up from its save
+//   and sent to the account. Changes made on another phone arrive on the next page load.
+// - Offline, everything works from the local copy; a change made offline is sent the next time
+//   a page loads online ('dirty').
+(function () {
+  var KEY = 'nd-acct';
+  var SAVES = { baseball: 'nightduel_v1', clay: 'skyclay_v1', soccer: 'spotkick_v1', basketball: 'swishshot_v1', bowling: 'bowling_v1', tennis: 'bptennis_v1', ballboy: 'ballboy_v1', surf: 'crestrider_v1' };
+  var DEF = { name: 'SUN', num: '36' };
+  function jget(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }
+  function jput(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+  function clean(p) {
+    p = p || {};
+    var n = String(p.name == null ? '' : p.name).toUpperCase().replace(/[^A-Z0-9 .'-]/g, '').trim().slice(0, 10);
+    var u = String(p.num == null ? '' : p.num).replace(/\D/g, '').slice(0, 2);
+    return { name: n || DEF.name, num: u === '' ? DEF.num : u };
+  }
+  function same(a, b) { return !!a && !!b && a.name === b.name && a.num === b.num; }
+  var sec = (location.pathname.split('/')[1] || '').toLowerCase();
+  var pageKey = SAVES[sec] || null;
+
+  // write the player into every game save on this device (except skip)
+  function apply(p, skip) {
+    Object.keys(SAVES).forEach(function (g) {
+      var k = SAVES[g], s = jget(k);
+      if (k === skip || !s || !s.settings) return;
+      var q = s.settings.player;
+      if (q && q.name === p.name && String(q.num) === p.num) return;
+      s.settings.player = { name: p.name, num: p.num };
+      jput(k, s);
+    });
+  }
+  // the player this device already uses (first game save that has one)
+  function devicePlayer() {
+    var ks = Object.keys(SAVES);
+    for (var i = 0; i < ks.length; i++) { var s = jget(SAVES[ks[i]]); if (s && s.settings && s.settings.player) return clean(s.settings.player); }
+    return clean(DEF);
+  }
+  function fire() { try { document.dispatchEvent(new Event('nd-account')); } catch (e) { /* ignore */ } }
+
+  var acct = jget(KEY), base = null;
+  if (acct && acct.uid) {
+    acct.player = clean(acct.player);
+    jput(KEY, acct);
+    apply(acct.player);
+    base = acct.player;
+  }
+
+  // ---------------- Firebase REST ----------------
+  function cfg() { return window.FIREBASE_CONFIG; }
+  // local testing only: localStorage nd-fb-emu = {"auth":"http://127.0.0.1:9099","db":"http://127.0.0.1:9000","ns":"..."}
+  function emu() { return /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? jget('nd-fb-emu') : null; }
+  function authUrl(path) { var e = emu(); return (e ? e.auth + '/' : 'https://') + path + '?key=' + encodeURIComponent(cfg().apiKey); }
+  function dbUrl(path, tok) { var e = emu(); return (e ? e.db : cfg().databaseURL) + '/' + path + '.json?' + (e ? 'ns=' + e.ns + '&' : '') + 'auth=' + encodeURIComponent(tok); }
+  function err(code) { var e = new Error(code); e.code = code; return e; }
+  function post(url, body, form) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' }, body: body })
+      .catch(function () { throw err('NETWORK'); })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) throw err(String((j.error && j.error.message) || 'HTTP_' + r.status).split(' ')[0]);
+          return j;
+        });
+      });
+  }
+  function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+  function sha(s) { return crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)).then(hex); }
+  function normId(id) { var s = String(id == null ? '' : id).trim(); try { s = s.normalize('NFC'); } catch (e) { /* old browser */ } return s.toLowerCase(); }
+  function creds(id, pw) {
+    var n = normId(id);
+    return Promise.all([sha('wpsg-id:' + n), sha('wpsg-pw:' + n + ':' + pw)]).then(function (h) {
+      return { email: 'u' + h[0].slice(0, 40) + '@id.weplaysportsgames.com', password: h[1] };
+    });
+  }
+  function token(a) {
+    if (a.it && a.ix > Date.now() + 60e3) return Promise.resolve(a.it);
+    return post(authUrl('securetoken.googleapis.com/v1/token'), 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(a.rt), true)
+      .then(function (r) {
+        var b = jget(KEY);
+        if (!b || b.uid !== a.uid) throw err('LOGGED_OUT');
+        b.rt = r.refresh_token; b.it = r.id_token; b.ix = Date.now() + (+r.expires_in || 3600) * 1000;
+        jput(KEY, b);
+        return b.it;
+      }, function (e) {
+        // the account was deleted or disabled: log out on this device
+        if (/^(USER_NOT_FOUND|USER_DISABLED|INVALID_REFRESH_TOKEN|TOKEN_EXPIRED)$/.test(e.code)) { var b = jget(KEY); if (b && b.uid === a.uid) { jput(KEY, null); fire(); } }
+        throw e;
+      });
+  }
+
+  // send the local player if it changed here, otherwise take the account's player
+  var busy = null;
+  function sync() {
+    if (busy) return busy;
+    var a = jget(KEY);
+    if (!a || !a.uid || !cfg()) return Promise.resolve();
+    busy = token(a).then(function (tok) {
+      function put() {
+        var b = jget(KEY); if (!b || b.uid !== a.uid) return;
+        var sent = b.player;
+        return fetch(dbUrl('users/' + a.uid, tok), { method: 'PUT', keepalive: true, body: JSON.stringify({ n: sent.name, u: sent.num, t: { '.sv': 'timestamp' } }) })
+          .then(function (r) {
+            if (!r.ok) return;
+            var c = jget(KEY);
+            if (c && c.uid === a.uid && same(c.player, sent)) { delete c.dirty; jput(KEY, c); }
+          });
+      }
+      if (a.dirty) return put();
+      return fetch(dbUrl('users/' + a.uid, tok)).then(function (r) { return r.ok ? r.json() : undefined; }).then(function (d) {
+        var b = jget(KEY);
+        if (d === undefined || !b || b.uid !== a.uid) return;
+        if (b.dirty) return put();
+        if (!d || !d.n) { b.dirty = 1; jput(KEY, b); return put(); } // new account: keep this device's player
+        var p = clean({ name: d.n, num: d.u });
+        if (same(p, b.player)) return;
+        b.player = p; jput(KEY, b);
+        // the game on this page already read its save; it gets the new player on its next load
+        apply(p, pageKey);
+        fire();
+      });
+    }).catch(function () { /* offline or refused: try again next time */ }).then(function () { busy = null; });
+    return busy;
+  }
+
+  function setPlayer(p, skip) {
+    var a = jget(KEY); if (!a || !a.uid) return;
+    p = clean(p);
+    a.player = p; a.dirty = 1; jput(KEY, a);
+    apply(p, skip);
+    fire();
+    return sync();
+  }
+
+  // a name/number change in this game's settings
+  function check() {
+    var a = jget(KEY); if (!a || !a.uid || !pageKey) return;
+    var s = jget(pageKey); if (!s || !s.settings || !s.settings.player) return;
+    var cur = clean(s.settings.player);
+    if (base && same(cur, base)) return;
+    base = cur;
+    if (!same(cur, a.player)) setPlayer(cur, pageKey);
+  }
+
+  function enter(kind, id, pw) {
+    if (!String(id == null ? '' : id).trim()) return Promise.reject(err('NO_ID'));
+    if (!pw) return Promise.reject(err('NO_PW'));
+    if (!cfg()) return Promise.reject(err('NETWORK'));
+    if (!window.crypto || !crypto.subtle) return Promise.reject(err('NO_CRYPTO'));
+    return creds(id, pw).then(function (c) {
+      return post(authUrl('identitytoolkit.googleapis.com/v1/accounts:' + (kind === 'signup' ? 'signUp' : 'signInWithPassword')),
+        JSON.stringify({ email: c.email, password: c.password, returnSecureToken: true }));
+    }).then(function (r) {
+      var p = devicePlayer();
+      var a = { id: String(id).trim(), uid: r.localId, rt: r.refreshToken, it: r.idToken, ix: Date.now() + (+r.expiresIn || 3600) * 1000, player: p };
+      if (kind === 'signup') a.dirty = 1;
+      jput(KEY, a);
+      apply(p, pageKey);
+      base = pageKey ? null : p;
+      fire();
+      return sync().then(function () { return jget(KEY); });
+    });
+  }
+
+  window.ndAcct = {
+    get: function () { var a = jget(KEY); return a && a.uid ? { id: a.id, player: clean(a.player) } : null; },
+    signup: function (id, pw) { return enter('signup', id, pw); },
+    login: function (id, pw) { return enter('login', id, pw); },
+    logout: function () { jput(KEY, null); base = null; fire(); },
+    setPlayer: function (p) { return setPlayer(p, null); },
+    sync: sync,
+  };
+
+  function start() { setTimeout(sync, 600); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  addEventListener('online', function () { sync(); });
+  if (pageKey) {
+    setInterval(check, 2000);
+    document.addEventListener('visibilitychange', check);
+    addEventListener('pagehide', check);
+  }
+})();</script>
+<!--/ACCOUNT-->
 <main>
   <h1 class="logo">We Play<br><em>Sports Games</em></h1>
   <p class="tag">Quick sports games for your phone. Play the CPU, or a friend on another phone with a room code.</p>
+  <div class="acct" id="acct"></div>
+  <div class="dlg" id="acctDlg" hidden role="dialog" aria-modal="true" aria-labelledby="acctTitle">
+    <form class="box" id="acctForm" autocomplete="on" novalidate>
+      <button type="button" class="x" id="acctX" aria-label="Close">×</button>
+      <h3 id="acctTitle">Account</h3>
+      <p class="sub" id="acctSub"></p>
+      <div class="tabs" id="acctTabs"><button type="button" data-k="login">Log in</button><button type="button" data-k="signup">Sign up</button></div>
+      <div id="acctIdPw">
+        <label>ID<input type="text" id="acctId" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+        <label>PASSWORD<input type="password" id="acctPw" autocomplete="current-password"></label>
+        <label class="show"><input type="checkbox" id="acctShow"> Show password</label>
+      </div>
+      <div class="row" id="acctPl">
+        <label>NAME<input type="text" id="acctName" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+        <label>NUMBER<input type="text" id="acctNum" maxlength="2" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <button type="submit" class="go" id="acctGo">Log in</button>
+      <p class="msg" id="acctMsg" role="status"></p>
+      <button type="button" class="out" id="acctOut">Log out</button>
+    </form>
+  </div>
   <a class="rank" href="rank/"><span class="t">🏆</span><div><h2>Player Ranking</h2><p>Your best in all 8 games. Who is No. 1?</p></div><span class="go">›</span></a>
   <div class="games">
     <a class="card" href="baseball/">
@@ -220,5 +463,74 @@ setTimeout(finish,10000);tick();})();</script>
   </div>
   <footer>weplaysportsgames.com</footer>
 </main>
+<script>
+// Account bar and log in / sign up box (the account code itself is account.js, copied inline above)
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var bar = $('acct'), dlg = $('acctDlg'), mode = 'login';
+  var MSG = {
+    NO_ID: 'Type an ID.', NO_PW: 'Type a password.',
+    EMAIL_EXISTS: 'That ID is taken. Try another one, or log in.',
+    EMAIL_NOT_FOUND: 'Wrong ID or password.', INVALID_PASSWORD: 'Wrong ID or password.', INVALID_LOGIN_CREDENTIALS: 'Wrong ID or password.',
+    OPERATION_NOT_ALLOWED: 'Accounts are not open yet. Please try again later.', CONFIGURATION_NOT_FOUND: 'Accounts are not open yet. Please try again later.',
+    TOO_MANY_ATTEMPTS_TRY_LATER: 'Too many tries. Wait a little and try again.',
+    USER_DISABLED: 'This account is turned off.',
+    NETWORK: 'No internet. Connect and try again.', NO_CRYPTO: 'This browser cannot log in. Try another browser.',
+  };
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function render() {
+    var a = window.ndAcct && ndAcct.get();
+    bar.textContent = '';
+    var who = el('div', 'who');
+    if (a) {
+      who.appendChild(el('b', null, '👤 ' + a.id));
+      who.appendChild(document.createTextNode('Playing as '));
+      who.appendChild(el('em', null, a.player.name + ' #' + a.player.num));
+      var b = el('button', null, 'Edit'); b.type = 'button'; b.onclick = function () { open('edit'); };
+      bar.appendChild(who); bar.appendChild(b);
+    } else {
+      who.appendChild(el('b', null, '👤 Guest'));
+      who.appendChild(document.createTextNode('Log in to keep your name and number on any phone.'));
+      var b2 = el('button', 'pri', 'Log in'); b2.type = 'button'; b2.onclick = function () { open('login'); };
+      bar.appendChild(who); bar.appendChild(b2);
+    }
+  }
+  function setMode(m) {
+    mode = m;
+    var edit = m === 'edit', a = ndAcct.get();
+    $('acctTitle').textContent = edit ? 'My player' : m === 'signup' ? 'Sign up' : 'Log in';
+    $('acctSub').textContent = edit ? 'Logged in as ' + (a ? a.id : '') + '. Your name and number show in every game, on any phone you log in on.'
+      : m === 'signup' ? 'Pick any ID and password. Your name and number stay with your account on any phone.'
+      : 'Log in to get your name and number on this phone.';
+    $('acctTabs').hidden = edit; $('acctIdPw').hidden = edit; $('acctPl').hidden = !edit; $('acctOut').hidden = !edit;
+    [].forEach.call($('acctTabs').children, function (b) { b.classList.toggle('on', b.getAttribute('data-k') === m); });
+    $('acctGo').textContent = edit ? 'Save' : m === 'signup' ? 'Create account' : 'Log in';
+    $('acctPw').setAttribute('autocomplete', m === 'signup' ? 'new-password' : 'current-password');
+    if (edit && a) { $('acctName').value = a.player.name; $('acctNum').value = a.player.num; }
+    msg('');
+  }
+  function msg(t, ok) { var m = $('acctMsg'); m.textContent = t; m.classList.toggle('ok', !!ok); }
+  function open(m) { setMode(m); dlg.hidden = false; setTimeout(function () { (m === 'edit' ? $('acctName') : $('acctId')).focus(); }, 50); }
+  function close() { dlg.hidden = true; $('acctPw').value = ''; }
+  $('acctX').onclick = close;
+  dlg.addEventListener('click', function (e) { if (e.target === dlg) close(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !dlg.hidden) close(); });
+  [].forEach.call($('acctTabs').children, function (b) { b.onclick = function () { setMode(b.getAttribute('data-k')); }; });
+  $('acctShow').onchange = function () { $('acctPw').type = this.checked ? 'text' : 'password'; };
+  $('acctOut').onclick = function () { ndAcct.logout(); close(); };
+  $('acctForm').onsubmit = function (e) {
+    e.preventDefault();
+    if (mode === 'edit') { ndAcct.setPlayer({ name: $('acctName').value, num: $('acctNum').value }); close(); return; }
+    var go = $('acctGo'); go.disabled = true; msg('');
+    ndAcct[mode]($('acctId').value, $('acctPw').value).then(function () {
+      go.disabled = false; close(); $('acctId').value = '';
+    }, function (er) {
+      go.disabled = false; msg(MSG[er && er.code] || 'Something went wrong (' + ((er && er.code) || 'error') + '). Try again.');
+    });
+  };
+  document.addEventListener('nd-account', render);
+  render();
+})();
+</script>
 </body>
 </html>
